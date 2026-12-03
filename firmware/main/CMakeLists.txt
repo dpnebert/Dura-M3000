@@ -1,5 +1,6 @@
 set(dura_main_requires
     dura_board
+    dura_recirc
     dura_meter
     dura_recipe
     dura_peers

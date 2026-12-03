@@ -26,7 +26,8 @@ def main():
     (out/'app_activity.inc').write_text(extracted)
     # Unvisited unrelated leaves fail loudly; no acceptance/policy is mocked.
     leaves=set(re.findall(r'\b((?:dura_recipe_|dura_coordinator_|dura_peers_|format_)[a-z_]+)\s*\(',extracted))
-    leaves.update(['system_assignment_configured','save_system_assignment','clear_system_assignment',
+    leaves.update(['dura_wifi_reset_provisioning','esp_restart',
+                   'system_assignment_configured','save_system_assignment','clear_system_assignment',
                    'run_self_tests','find_test_recipe_preset','run_test_recipe_preset',
                    'refresh_peer_table_before_command','broadcast_identity_after_recipe_save',
                    'dura_ui_config_set','dura_ui_config_format_json','gama_blefob_open_pairing_window'])
@@ -35,7 +36,7 @@ def main():
         value='0'
         if name=='find_test_recipe_preset': value='(const dura_test_recipe_preset_t *)0'
         if name=='dura_coordinator_state_name': value='(const char *)0'
-        expr='abort()' if name=='refresh_peer_table_before_command' else f'(abort(), {value})'
+        expr='abort()' if name in ('refresh_peer_table_before_command', 'esp_restart') else f'(abort(), {value})'
         shim+=f'#define {name}(...) {expr}\n'
     (out/'app_leaves.inc').write_text(shim)
     fixture=root/'tests/backlight_commands.c'

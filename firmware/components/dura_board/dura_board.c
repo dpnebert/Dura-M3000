@@ -1,4 +1,7 @@
 #include "dura_board.h"
+#if CONFIG_DURA_RECIRC_GROUP
+#include "rg_service.h"
+#endif
 #include "gama_blefob.h"
 #include "dura_battery.h"
 #include "dura_st7567.h"
@@ -132,8 +135,11 @@ void dura_board_note_user_activity(void)
     portEXIT_CRITICAL(&s_ui_snapshot_mux);
 }
 
-/* Board owner only: callers on other tasks record activity, never drive GPIO.
- * No calibration exception. OFF (9) wins over every activity source. */
+#if CONFIG_DURA_RECIRC_GROUP
+static bool group_menu_open(void);
+#endif
+
+/* Board owner only: callers on other tasks record activity, never drive GPIO. */
 static void update_backlight(void)
 {
     dura_meter_snapshot_t meter;
@@ -141,6 +147,13 @@ static void update_backlight(void)
         (void)dura_lcd_set_backlight(false);
         return;
     }
+#if CONFIG_DURA_RECIRC_GROUP
+    /* A display override, not activity or a change to the saved timeout. */
+    if (!s_sleep_recovery_pending && group_menu_open()) {
+        (void)dura_lcd_set_backlight(true);
+        return;
+    }
+#endif
     portENTER_CRITICAL(&s_ui_snapshot_mux);
     const int64_t activity_us = s_backlight_activity_us;
     portEXIT_CRITICAL(&s_ui_snapshot_mux);
@@ -534,6 +547,9 @@ esp_err_t dura_board_enter_deep_sleep(void)
     /* Meter applies OFF before save/log/RTC calls and fences late activation. */
     esp_err_t err = dura_meter_prepare_for_sleep();
     if (err != ESP_OK) goto recover;
+#if CONFIG_DURA_RECIRC_GROUP
+    if (!rg_service_suspend()) { err = ESP_ERR_INVALID_STATE; goto recover; }
+#endif
     if (!sleep_attempt_current(generation)) { err = ESP_ERR_INVALID_STATE; goto recover; }
     err = prepare_deep_sleep_inputs();
     if (err != ESP_OK) goto recover;
@@ -780,6 +796,9 @@ typedef enum {
     DURA_UI_SETUP_HELP,
     DURA_UI_INFO_SCAN,
     DURA_UI_OTA_PROVISION,
+#if CONFIG_DURA_RECIRC_GROUP
+    DURA_UI_RECIRC_GROUP,
+#endif
     DURA_UI_SCREEN_COUNT,
 } dura_ui_screen_t;
 
@@ -793,6 +812,26 @@ RTC_DATA_ATTR static float s_ui_batch_amount = DURA_AUTO_BATCH_DEFAULT_GAL;
 static bool s_ui_repeat_dispatch;
 static uint32_t s_ui_repeat_held_ms;
 static bool s_ui_amount_hold_active;
+#if CONFIG_DURA_RECIRC_GROUP
+enum { GROUP_SETUP_ITEM = 55 };
+typedef enum { GROUP_HOME, GROUP_PAIR, GROUP_MEMBERS, GROUP_REMOVE, GROUP_CLEAR } group_page_t;
+static group_page_t s_group_page;
+static unsigned s_group_index, s_pair_initial_count;
+static bool s_group_run, s_group_results, s_queued_key;
+
+static bool group_menu_open(void)
+{
+    return s_ui_screen == DURA_UI_RECIRC_GROUP;
+}
+
+static bool group_board_available(void)
+{
+    portENTER_CRITICAL(&s_ui_snapshot_mux);
+    bool blocked = s_ota_active || s_sleep_requested;
+    portEXIT_CRITICAL(&s_ui_snapshot_mux);
+    return !blocked && !s_sleep_recovery_pending;
+}
+#endif
 static float s_ui_amount_hold_anchor;
 static dura_units_t s_ui_amount_hold_units;
 static dura_ui_screen_t s_ui_amount_hold_screen;
@@ -1169,6 +1208,12 @@ static void render_setup(const dura_meter_snapshot_t *meter)
 {
     char value[32];
     switch (s_ui_setup_item) {
+#if CONFIG_DURA_RECIRC_GROUP
+    case GROUP_SETUP_ITEM:
+        draw_legacy_menu_screen("RECIRC Group", "Pair and manage meters", NULL, NULL, NULL,
+                                "Home", NULL, "Open", "Next");
+        break;
+#endif
     case 1:
         draw_legacy_menu_screen("Backlight", "Timeout", NULL, NULL, NULL, "Home", "Dn", "Up", "Next");
         if (meter->backlight_timeout_sec == DURA_BACKLIGHT_TIMEOUT_OFF) {
@@ -1727,8 +1772,22 @@ static void render_recirc_edit(const dura_meter_snapshot_t *meter)
     render_editable_batch_amount(s_ui_batch_amount, meter->selected_units);
 }
 
+#if CONFIG_DURA_RECIRC_GROUP
+#include "dura_recirc_ui.inc"
+#endif
+
 static void render_recirc_run(const dura_meter_snapshot_t *meter)
 {
+#if CONFIG_DURA_RECIRC_GROUP
+    if (s_group_run && rg_service_state()) {
+        if (s_group_results) render_group_results(rg_service_state());
+        else {
+            render_operating_amount(meter);
+            draw_legacy_buttons("Back", "Peers", "Stop", "Start");
+        }
+        return;
+    }
+#endif
     render_operating_amount(meter);
     draw_legacy_buttons("Back", NULL, "Stop", "Start");
 }
@@ -1951,6 +2010,9 @@ esp_err_t dura_board_render_debug_screen(void)
     case DURA_UI_RECIRC_EDIT: render_recirc_edit(&meter); break;
     case DURA_UI_RECIRC_RUN: render_recirc_run(&meter); break;
     case DURA_UI_SETUP: render_setup(&meter); break;
+#if CONFIG_DURA_RECIRC_GROUP
+    case DURA_UI_RECIRC_GROUP: render_group(); break;
+#endif
     case DURA_UI_SETUP_HELP: render_setup_help(); break;
     case DURA_UI_RESET_TOTALS: render_reset_totals(&meter); break;
     case DURA_UI_RESET_HELP: render_reset_help(); break;
@@ -2003,24 +2065,75 @@ static void ui_go_home(void)
 }
 
 #if CONFIG_DURA_BOARD_ENABLE_RECIRC_INPUT && !CONFIG_DURA_BOARD_LCD_HOLD_SPLASH_ON_BOOT
-static void handle_external_recirc_press(void)
+#if CONFIG_DURA_RECIRC_GROUP
+static bool external_recirc_eligible(dura_meter_snapshot_t *meter)
 {
-    if (s_ui_screen != DURA_UI_MAIN_MENU) return;
+#if CONFIG_DURA_BOARD_ENABLE_EXT_POWER_PRESENT_INPUT
+    /* Honor the board's field-power signal when fitted. Do not infer
+     * accessory presence from a radio peer or assign a new sensing pin. */
+    if (!dura_board_ext_power_present()) return false;
+#endif
+    return group_board_available() && s_ui_screen == DURA_UI_MAIN_MENU &&
+           dura_meter_get_snapshot(meter) == ESP_OK &&
+           meter->operation_mode == DURA_OPERATION_IDLE && !meter->pump_enabled &&
+           !meter->fault_latched && meter->recipe_owner_id == 0 &&
+           meter->calibration_mode == DURA_CAL_IDLE && meter->batch_mode == DURA_BATCH_IDLE &&
+           isfinite(s_ui_recirc_amount_gal) && s_ui_recirc_amount_gal > 0.0f;
+}
+#endif
+
+/* Shared local admission for physical and received starts. Never transmits. */
+static bool handle_external_recirc_press(void)
+{
+    if (s_ui_screen != DURA_UI_MAIN_MENU) return false;
     dura_meter_snapshot_t meter;
+#if CONFIG_DURA_RECIRC_GROUP
+    if (!external_recirc_eligible(&meter)) return false;
+#else
     if (dura_meter_get_snapshot(&meter) != ESP_OK ||
         meter.operation_mode != DURA_OPERATION_IDLE || meter.pump_enabled ||
         meter.recipe_owner_id != 0 || meter.calibration_mode != DURA_CAL_IDLE ||
-        meter.batch_mode == DURA_BATCH_RUNNING || meter.batch_mode == DURA_BATCH_PAUSED) return;
+        meter.batch_mode == DURA_BATCH_RUNNING || meter.batch_mode == DURA_BATCH_PAUSED) return false;
+#endif
     dura_board_note_user_activity();
     const float amount = s_ui_recirc_amount_gal * ui_units_per_gallon(meter.selected_units);
-    /* Never Home/cancel another owner here; start retains save/admission fences. */
     if (dura_meter_start_batch_mode(amount, DURA_OPERATION_RECIRC) == ESP_OK) {
         s_ui_batch_is_recirc = true;
         s_ui_batch_amount = amount;
         s_ui_batch_units = meter.selected_units;
         s_ui_screen = DURA_UI_RECIRC_RUN;
+#if CONFIG_DURA_RECIRC_GROUP
+        s_group_run = s_group_results = false;
+#endif
+        return true;
+    }
+    return false;
+}
+
+#if CONFIG_DURA_RECIRC_GROUP
+static bool remote_recirc_ready(void *unused)
+{
+    (void)unused;
+    dura_meter_snapshot_t meter;
+    return external_recirc_eligible(&meter);
+}
+
+static bool start_external_recirc(void *unused)
+{
+    (void)unused;
+    return handle_external_recirc_press();
+}
+
+static void group_after_p1_start(void)
+{
+    rg_t *g = rg_service_state();
+    if (g && !g->phase && g->record.count &&
+        (g->record.role == RG_ORIGIN || g->record.role == RG_FOLLOWER)) {
+        rg_fanout(g, rg_now()); /* Only a locally admitted physical P1 edge. */
+        s_group_run = s_group_results = true;
     }
 }
+#endif
 #endif
 
 static void ui_cancel_calibration_to_start(void)
@@ -2067,7 +2180,12 @@ static uint8_t next_setup_item(uint8_t item)
     case 2: return 3;
     case 3: return 4;
     case 4: return 5;
+#if CONFIG_DURA_RECIRC_GROUP
+    case 5: return GROUP_SETUP_ITEM;
+    case GROUP_SETUP_ITEM: return 8;
+#else
     case 5: return 8;   // Skip legacy Reset2Zero and English-only language selector.
+#endif
     case 7: return 8;
     case 8: return 48;  // Factory reset first prompt Next skips confirm and enters add-on/company info.
     case 48: return 50;
@@ -2090,6 +2208,18 @@ static void reset_current_total(void)
 static void handle_setup_button(dura_button_t b, const dura_meter_snapshot_t *meter)
 {
     if (s_ui_setup_item == 7u) s_ui_setup_item = 8u;
+#if CONFIG_DURA_RECIRC_GROUP
+    /* Group enrollment may only be forgotten by the local operator. */
+    if (s_queued_key && b == DURA_BUTTON_DOWN && (s_ui_setup_item == 8u || s_ui_setup_item == 9u)) return;
+    if (s_ui_setup_item == GROUP_SETUP_ITEM && b == DURA_BUTTON_SELECT) {
+        if (!s_queued_key && group_board_available()) {
+            s_group_page = GROUP_HOME;
+            s_group_index = 0;
+            s_ui_screen = DURA_UI_RECIRC_GROUP;
+        }
+        return;
+    }
+#endif
     if (b == DURA_BUTTON_UP && s_ui_setup_item != 3u) {
         ui_go_home();
         return;
@@ -2128,7 +2258,13 @@ static void handle_setup_button(dura_button_t b, const dura_meter_snapshot_t *me
         s_ui_screen = DURA_UI_SETUP_HELP;
         return;
     } else if (s_ui_setup_item == 9u && b == DURA_BUTTON_DOWN) {
-        if (dura_meter_factory_defaults() != ESP_OK) {
+#if CONFIG_DURA_RECIRC_GROUP
+        rg_t *group = rg_service_state();
+        const bool reset_ready = group != NULL && group_board_available();
+#else
+        const bool reset_ready = true;
+#endif
+        if (!reset_ready || dura_meter_factory_defaults() != ESP_OK) {
             ui_show_notice("Reset failed", "Retry or Cancel");
             return;
         }
@@ -2136,6 +2272,15 @@ static void handle_setup_button(dura_button_t b, const dura_meter_snapshot_t *me
         s_ui_recirc_amount_gal = DURA_RECIRC_BATCH_DEFAULT_GAL;
         s_ui_batch_amount = DURA_AUTO_BATCH_DEFAULT_GAL;
         if (dura_meter_save() == ESP_OK) {
+#if CONFIG_DURA_RECIRC_GROUP
+            /* Separate NVS commits: do not forget peers on a meter save failure,
+             * or report success if the local membership could not be cleared. */
+            if (!rg_clear(group)) {
+                ui_show_notice("Group reset failed", rg_service_bad_record() ? "Reboot and check group" : "Retry or Cancel");
+                return;
+            }
+            s_group_run = s_group_results = false;
+#endif
             ui_go_home();
         } else {
             ui_show_notice("Reset failed", "Retry or Cancel");
@@ -2213,6 +2358,11 @@ static void dura_board_handle_button(dura_button_t b)
 
     // DURA_BUTTON_UP/DOWN/SELECT/BACK are physical B0/B1/B2/B3 left-to-right on Dura M3000.
     switch (s_ui_screen) {
+#if CONFIG_DURA_RECIRC_GROUP
+    case DURA_UI_RECIRC_GROUP:
+        handle_group_button(b);
+        break;
+#endif
     case DURA_UI_OTA_PROVISION:
         if (b == DURA_BUTTON_SELECT && s_ota_reboot_handler != NULL) {
             s_ota_reboot_handler();
@@ -2261,6 +2411,9 @@ static void dura_board_handle_button(dura_button_t b)
         else if (b == DURA_BUTTON_SELECT) ui_adjust_batch_amount(1, meter.selected_units);
         else if (b == DURA_BUTTON_BACK &&
                  dura_meter_start_batch_mode(s_ui_batch_amount, DURA_OPERATION_RECIRC) == ESP_OK) {
+#if CONFIG_DURA_RECIRC_GROUP
+            s_group_run = false;
+#endif
             s_ui_screen = DURA_UI_RECIRC_RUN;
         }
         break;
@@ -2268,6 +2421,10 @@ static void dura_board_handle_button(dura_button_t b)
     case DURA_UI_RECIRC_RUN:
         if (b == DURA_BUTTON_UP) {
             ui_cancel_batch_to_home(true);
+#if CONFIG_DURA_RECIRC_GROUP
+        } else if (b == DURA_BUTTON_DOWN && s_group_run) {
+            s_group_results = !s_group_results;
+#endif
         } else if (b == DURA_BUTTON_SELECT && meter.batch_mode == DURA_BATCH_RUNNING) {
             (void)dura_meter_pause_batch();
         } else if (b == DURA_BUTTON_BACK && meter.batch_mode == DURA_BATCH_PAUSED) {
@@ -2573,7 +2730,8 @@ static void board_task(void *arg)
     bool main_outside_hold_pending = false;
     bool settings_hold_fired = false;
 #if CONFIG_DURA_BOARD_ENABLE_RECIRC_INPUT && !CONFIG_DURA_BOARD_LCD_HOLD_SPLASH_ON_BOOT
-    bool recirc_was_pressed = false;
+    /* Require one sampled release after boot before accepting a P1 press. */
+    bool recirc_was_pressed = true;
 #endif
 
     portENTER_CRITICAL(&s_ui_snapshot_mux);
@@ -2591,20 +2749,32 @@ static void board_task(void *arg)
         while (xQueueReceive(s_button_queue, &queued_button, 0) == pdTRUE) {
             ESP_LOGI(TAG, "remote button=%d", (int)queued_button);
             dura_board_note_user_activity();
+#if CONFIG_DURA_RECIRC_GROUP
+            s_queued_key = true;
+#endif
             dispatch_ui_button(queued_button);
+#if CONFIG_DURA_RECIRC_GROUP
+            s_queued_key = false;
+#endif
         }
 
 #if CONFIG_DURA_BOARD_ENABLE_RECIRC_INPUT && !CONFIG_DURA_BOARD_LCD_HOLD_SPLASH_ON_BOOT
+        const bool p1_from_home = s_ui_screen == DURA_UI_MAIN_MENU;
         const bool recirc_pressed =
             gpio_get_level(DURA_GPIO_RECIRC_INPUT) == DURA_RECIRC_INPUT_ACTIVE_LEVEL;
         if (recirc_pressed && !recirc_was_pressed) {
             portENTER_CRITICAL(&s_ui_snapshot_mux);
             s_last_activity_us = esp_timer_get_time();
             portEXIT_CRITICAL(&s_ui_snapshot_mux);
-            handle_external_recirc_press();
+            if (p1_from_home && handle_external_recirc_press()) {
+#if CONFIG_DURA_RECIRC_GROUP
+                group_after_p1_start();
+#endif
+            }
         }
         recirc_was_pressed = recirc_pressed;
 #endif
+
 
         const int64_t button_sample_us = esp_timer_get_time();
         dura_button_t b = dura_board_poll_button();
@@ -2701,6 +2871,11 @@ static void board_task(void *arg)
         }
         last_button = b;
 
+#if CONFIG_DURA_RECIRC_GROUP
+        /* Local stops, navigation and OTA take precedence over new requests.
+         * Routine radio traffic must not reset the inactivity timer. */
+        if (group_board_available()) rg_service_poll(remote_recirc_ready, start_external_recirc);
+#endif
         const esp_err_t outputs_ok = dura_board_sync_outputs();
         update_backlight();
 #if !CONFIG_DURA_BOARD_LCD_HOLD_SPLASH_ON_BOOT
@@ -2758,7 +2933,11 @@ static void board_task(void *arg)
                 .inactive_ms = inactive_ms,
                 .timeout_sec = CONFIG_DURA_BOARD_DEEP_SLEEP_DELAY_SEC,
             };
-            if (!ota_active && dura_control_sleep_allowed(&sleep_input) &&
+            if (!ota_active &&
+#if CONFIG_DURA_RECIRC_GROUP
+                !group_menu_open() &&
+#endif
+                dura_control_sleep_allowed(&sleep_input) &&
                 sleep_attempt_current(activity_generation)) {
                 ESP_LOGI(TAG, "deep-sleep delay %u s reached; entering gated deep sleep",
                          (unsigned)CONFIG_DURA_BOARD_DEEP_SLEEP_DELAY_SEC);

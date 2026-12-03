@@ -75,7 +75,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base,
     (void)arg;
     (void)event_data;
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED &&
-        !s_stopping && !s_provisioning_manager_initialized) {
+        s_credentials_accepted && !s_stopping && !s_provisioning_manager_initialized) {
         /* While provisioning, the manager owns retries. Afterwards this
          * session must recover an AP interruption during download. */
         (void)esp_wifi_connect();
@@ -103,6 +103,25 @@ esp_err_t dura_wifi_init_and_provision(void)
     /* Normal controller boot never starts Wi-Fi or the provisioning radio. */
     return ESP_OK;
 }
+
+#if CONFIG_DURA_RECIRC_GROUP
+/* Same Wi-Fi owner as OTA. Normal grouped mode is channel-1 STA without an
+ * AP connection or credentials; never change the saved provisioning profile. */
+esp_err_t dura_wifi_recirc_mode(bool enable)
+{
+    if (!enable && !s_wifi_initialized) return ESP_OK;
+    ESP_RETURN_ON_ERROR(dura_wifi_init_and_provision(), TAG, "group Wi-Fi init");
+    if (!enable) {
+        esp_err_t err = esp_wifi_stop();
+        if (err != ESP_OK && err != ESP_ERR_WIFI_NOT_STARTED) return err;
+        return esp_wifi_set_storage(WIFI_STORAGE_FLASH);
+    }
+    ESP_RETURN_ON_ERROR(esp_wifi_set_storage(WIFI_STORAGE_RAM), TAG, "group Wi-Fi storage");
+    ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "group STA");
+    ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "group Wi-Fi start");
+    return esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
+}
+#endif
 
 esp_err_t dura_wifi_reset_provisioning(void)
 {

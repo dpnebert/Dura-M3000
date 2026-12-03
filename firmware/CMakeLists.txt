@@ -9,3 +9,13 @@ endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(dura_m3000_firmware)
+
+# IDF discovers component REQUIRES before sdkconfig is loaded. Wire the
+# optional group targets here, after configuration, for the native profile.
+if(CONFIG_DURA_RECIRC_GROUP)
+    idf_component_get_property(group_lib dura_recirc COMPONENT_LIB)
+    idf_component_get_property(board_lib dura_board COMPONENT_LIB)
+    target_link_libraries(${group_lib} PRIVATE idf::esp_wifi idf::esp_timer
+                          idf::esp_hw_support idf::nvs_flash idf::mbedtls idf::freertos)
+    target_link_libraries(${board_lib} PRIVATE idf::dura_recirc)
+endif()

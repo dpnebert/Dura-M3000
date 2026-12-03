@@ -17,6 +17,11 @@ def main():
     funcs = '\n'.join(function(text,n) for n in names if n+'(' in text)
     task = function(text,'board_task')
     decision = task[task.index('        dura_meter_snapshot_t sleep_meter;'):task.index('\n#endif',task.index('        dura_meter_snapshot_t sleep_meter;'))]
+    # The sleep recovery path clears the board task's real hold state.
+    import re
+    state = [re.search(r'^static \w+ '+name+r';$', text, re.M).group()
+             for name in ('s_ui_repeat_held_ms', 's_ui_amount_hold_active')]
+    funcs = '\n'.join([*state, funcs])
     fixture = (root/'tests/sleep_prepare_recovery.c').read_text()
     c = a.out/'sleep_transaction.c'
     c.write_text(fixture.replace('/* BOARD_FUNCTIONS */',funcs).replace('/* BOARD_DECISION */',decision))

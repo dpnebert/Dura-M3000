@@ -77,9 +77,7 @@ def generated_production(root):
     result += constant+'\n'
     result += 'static float s_ui_recirc_amount_gal = DURA_RECIRC_BATCH_DEFAULT_GAL;\nstatic bool s_ui_batch_is_recirc;\nstatic dura_units_t s_ui_batch_units = DURA_UNITS_GALLON;\n'
     result += tables+'\n'
-    for name in ('dura_board_register_ota_provision_handler',
-                 'dura_board_register_ota_reboot_handler'):
-        result += function(board, name)+'\n'
+    # The two OTA registration functions are already in the verbatim tables slice.
     result += function(board, 'ui_units_per_gallon')+'\n'
     for name in ('dura_board_button_wake_mask', 'dura_board_flow_wake_mask',
                  'dura_board_combined_wake_mask', 'dura_board_wake_group_from_ext1_status',

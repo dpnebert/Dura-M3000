@@ -12,7 +12,10 @@ def main():
     if a.group!='cal':
         for u in ('GALLON','LITER','OUNCE'):
             for d in (0,1,2):
-                configs[f'{u}-{d}']='\n'.join(f'#define CONFIG_DURA_BOARD_VOLUME_{v}_DECIMALS {d if u==v else 2}' for v in ('GALLON','LITER','OUNCE'))+'\n#define CONFIG_DURA_BOARD_VOLUME_2DP_LIMIT_TENTHS 1999\n'
+                # Preserve real hold/key settings; vary only the matrix dimensions.
+                overrides={f'CONFIG_DURA_BOARD_VOLUME_{v}_DECIMALS':d if u==v else 2 for v in ('GALLON','LITER','OUNCE')}
+                overrides['CONFIG_DURA_BOARD_VOLUME_2DP_LIMIT_TENTHS']=1999
+                configs[f'{u}-{d}']=configs['normal']+''.join(f'#undef {key}\n#define {key} {value}\n' for key,value in overrides.items())
     results={}
     for cfg,defines in configs.items():
         dest=out/cfg;dest.mkdir(exist_ok=True);(dest/'volume_config.h').write_text(defines)

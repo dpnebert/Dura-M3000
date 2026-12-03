@@ -109,17 +109,20 @@ static void held_calibration(void) {
     for(int unit=DURA_UNITS_GALLON;unit<=DURA_UNITS_LITER;unit++) {
         CHECK(dura_meter_set_units(unit)==ESP_OK);s_ui_screen=DURA_UI_CAL_START;
         press(DURA_BUTTON_DOWN);CHECK(snap().calibration_mode==DURA_CAL_RUNNING);
-        CHECK(dura_meter_record_pulse(100)==ESP_OK);press(DURA_BUTTON_DOWN);
+        CHECK(dura_meter_record_pulse(100)==ESP_OK);CHECK(snap().calibration_counts==100);
+        press(DURA_BUTTON_DOWN); /* customer item 6: discard on Help entry, not on page/return */
+        CHECK(snap().calibration_counts==0 && snap().pump_enabled);
+        CHECK(dura_meter_record_pulse(7)==ESP_OK);
         for(int page=0;page<4;page++) {
-            refresh();CHECK(snap().calibration_counts==100);CHECK(snap().pump_enabled);
+            refresh();CHECK(snap().calibration_counts==7);CHECK(snap().pump_enabled);
             CHECK(!strcmp(labels[0],"Return")&&!strcmp(labels[3],"Cal"));
             press(DURA_BUTTON_DOWN);
         }
         CHECK(s_ui_help_page==3);press(DURA_BUTTON_UP);refresh();
-        CHECK(snap().calibration_counts==100 && snap().calibration_mode==DURA_CAL_RUNNING);
-        press(DURA_BUTTON_DOWN);CHECK(s_ui_help_page==0);
+        CHECK(snap().calibration_counts==7 && snap().calibration_mode==DURA_CAL_RUNNING);
+        press(DURA_BUTTON_DOWN);CHECK(s_ui_help_page==0 && snap().calibration_counts==0);
         CHECK(dura_meter_record_pulse(25)==ESP_OK);press(DURA_BUTTON_BACK);refresh();
-        CHECK(snap().calibration_counts==125 && snap().calibration_mode==DURA_CAL_RUNNING);
+        CHECK(snap().calibration_counts==25 && snap().calibration_mode==DURA_CAL_RUNNING);
         press(DURA_BUTTON_UP);off();
     }
 }

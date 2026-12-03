@@ -33,6 +33,11 @@ config DURA_APP_QEMU_NO_RADIO
         and use local no-radio peer stubs so app command tests can run end to end.
         Keep disabled for hardware builds.
 
+config DURA_RECIRC_GROUP
+    bool "Direct paired RECIRC group (not V2 networking)"
+    depends on DURA_APP_M3000_LEGACY_ONLY && !DURA_APP_QEMU_NO_RADIO && DURA_BOARD_ENABLE_HARDWARE_TASK && DURA_BOARD_ENABLE_RECIRC_INPUT && !DURA_BOARD_LCD_HOLD_SPLASH_ON_BOOT
+    default y
+
 config DURA_OTA_URL
         string "Provisioning-screen OTA firmware URL"
         default "https://dev.danielnebert.com/m3000-ota-test/firmware.bin"

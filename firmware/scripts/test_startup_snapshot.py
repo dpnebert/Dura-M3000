@@ -110,7 +110,8 @@ static int optional_screen(dura_ui_screen_t screen) {
     case DURA_UI_MANUAL: case DURA_UI_SETUP: case DURA_UI_RESET_TOTALS:
     case DURA_UI_RESET_HELP: case DURA_UI_INFO_START: case DURA_UI_INFO_HELP:
     case DURA_UI_COMPANY: case DURA_UI_SWV: case DURA_UI_BATTERY:
-    case DURA_UI_SETUP_HELP: case DURA_UI_INFO_SCAN: return 1;
+    case DURA_UI_SETUP_HELP: case DURA_UI_INFO_SCAN:
+    case DURA_UI_OTA_PROVISION: return 1; /* no legacy packet for the local OTA screen */
     default: return 0;
     }
 }

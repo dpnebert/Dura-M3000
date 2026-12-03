@@ -3,6 +3,8 @@ set(dura_board_requires
     esp_timer espressif__button espressif__qrcode freertos nvs_flash
 )
 
+# IDF resolves component requirements before evaluating the final sdkconfig.
+list(APPEND dura_board_requires dura_recirc)
 if(CONFIG_DURA_BOARD_ENABLE_HARDWARE_TASK)
     list(APPEND dura_board_requires esp_adc)
 endif()

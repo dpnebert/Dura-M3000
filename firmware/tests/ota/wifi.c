@@ -4,12 +4,19 @@ int main(int argc,char**argv)
     if(!strcmp(t,"credential_reset")){
         assert(!dura_wifi_reset_provisioning());assert(s_wifi_initialized&&s_stopping&&reset_calls==1);
     }else if(!strcmp(t,"disconnect")){
-        s_provisioning_manager_initialized=true;
+        /* A group-only STA must not connect; the OTA handoff needs accepted credentials. */
         wifi_event_handler(NULL,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,NULL);assert(!connects);
-        s_provisioning_manager_initialized=false;
-        wifi_event_handler(NULL,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,NULL);assert(connects==1);
+        assert(!dura_wifi_start_provisioning());
+        provisioning_event_handler(NULL,NETWORK_PROV_EVENT,NETWORK_PROV_WIFI_CRED_SUCCESS,NULL);
+        assert(s_credentials_accepted && s_provisioning_manager_initialized);
+        wifi_event_handler(NULL,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,NULL);assert(!connects);
+        provisioning_event_handler(NULL,NETWORK_PROV_EVENT,NETWORK_PROV_END,NULL);
+        assert(task_calls==1);
+        if(!setjmp(jump))created_task(NULL);
+        assert(connects==1 && !s_provisioning_manager_initialized);
+        wifi_event_handler(NULL,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,NULL);assert(connects==2);
         s_stopping=true;
-        wifi_event_handler(NULL,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,NULL);assert(connects==1);
+        wifi_event_handler(NULL,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,NULL);assert(connects==2);
     }else{
         assert(!dura_wifi_start_provisioning());
         if(!strcmp(t,"failure")){

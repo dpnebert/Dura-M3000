@@ -13,7 +13,7 @@ extern "C" {
 #endif
 
 /* Sole product firmware version. Change ONLY this for a release; see VERSIONING.md. */
-#define DURA_METER_FIRMWARE_VERSION "0.2.0"
+#define DURA_METER_FIRMWARE_VERSION "0.2.4"
 #define DURA_METER_NVS_NAMESPACE    "dura_meter"
 
 typedef enum {

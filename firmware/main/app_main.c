@@ -36,6 +36,9 @@
 #include "dura_recipe.h"
 #include "gama_blefob.h"
 #include "dura_wifi_provisioning.h"
+#if CONFIG_DURA_RECIRC_GROUP
+#include "rg_service.h"
+#endif
 #include "dura_ota.h"
 
 static const char *TAG = "dura_m3000";
@@ -48,6 +51,9 @@ static esp_err_t start_ota_wifi_provisioning(void)
      * reboot, so Recirc, console and queued commands cannot start a pump. */
     esp_err_t err = dura_meter_prepare_for_sleep();
     if (err != ESP_OK) goto reject;
+#if CONFIG_DURA_RECIRC_GROUP
+    if (!rg_service_suspend()) { err = ESP_ERR_INVALID_STATE; goto reject; }
+#endif
     ESP_LOGI(TAG, "OTA provisioning gesture accepted; stopping normal BLE");
     err = gama_blefob_sleep_shutdown();
     if (err != ESP_OK) {
@@ -130,14 +136,9 @@ static esp_err_t dura_ble_command_handler(const char *command, char *response,
 
 static void init_nvs(void)
 {
-    esp_err_t err = nvs_flash_init();
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        /* A trial image must not erase the fallback image's settings. */
-        if (dura_ota_boot_pending()) ESP_ERROR_CHECK(err);
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        err = nvs_flash_init();
-    }
-    ESP_ERROR_CHECK(err);
+    /* Never destroy calibration, OTA settings or paired identities during boot.
+     * An unreadable store requires service; stop before enabling field outputs. */
+    ESP_ERROR_CHECK(nvs_flash_init());
 }
 
 static void load_system_assignment(void)
@@ -2274,5 +2275,8 @@ void app_main(void)
     }
 #if CONFIG_DURA_APP_QEMU_NO_RADIO
     vTaskDelay(portMAX_DELAY);
+#endif
+#if CONFIG_DURA_RECIRC_GROUP
+    rg_service_enable(dura_wifi_recirc_mode);
 #endif
 }
